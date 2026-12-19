@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Сузірʼя — Помічник клієнта</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 980px; margin: 2rem auto; padding: 0 1rem; color: #1b1f24; }
+    .row { display: flex; gap: 0.5rem; margin-bottom: 1rem; flex-wrap: wrap; }
+    select, input { padding: 0.7rem 0.9rem; font-size: 1rem; }
+    input { flex: 1; min-width: 260px; }
+    button { padding: 0.7rem 1.2rem; font-size: 1rem; cursor: pointer; }
+    .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.6rem; margin: 1rem 0; }
+    .card { border: 1px solid #d0d7de; border-radius: 8px; padding: 0.8rem; background: #f6f8fa; }
+    .answer { white-space: pre-wrap; border: 1px solid #d0d7de; border-radius: 8px; padding: 1rem; background: #fff; }
+    .log-item { border: 1px solid #d0d7de; border-radius: 8px; padding: 0.8rem; margin-top: 0.75rem; }
+    pre { background: #0d1117; color: #e6edf3; padding: 0.75rem; border-radius: 6px; overflow-x: auto; font-size: 0.85rem; }
+    .badge { display: inline-block; padding: 0.15rem 0.5rem; border-radius: 999px; font-size: 0.8rem; background: #eaeef2; }
+  </style>
+</head>
+<body>
+  <h1>Магазин «Сузірʼя» — помічник клієнта</h1>
+
+  <div class="row">
+    <label for="customer-select">Клієнт сеансу:</label>
+    <select id="customer-select">
+      {% for c in customers %}
+        <option value="{{ c.customer_id }}" {% if c.customer_id == selected_customer_id %}selected{% endif %}>
+          {{ c.name }} ({{ c.city }}, {{ c.customer_id }})
+        </option>
+      {% endfor %}
+    </select>
+  </div>
+
+  <form id="chat-form" class="row">
+    <input id="question" type="text" placeholder="Наприклад: Покажи мої замовлення та чи є на складі товар..." required />
+    <button type="submit">Запитати</button>
+  </form>
+
+  <div class="metrics" id="metrics"></div>
+  <h2>Відповідь</h2>
+  <div class="answer" id="answer">Ще немає запитів.</div>
+
+  <h2>Журнал викликів інструментів</h2>
+  <div id="log"></div>
+
+  <script>
+    const form = document.getElementById("chat-form");
+    const select = document.getElementById("customer-select");
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const q = document.getElementById("question").value.trim();
+      if (!q) return;
+
+      document.getElementById("answer").textContent = "Обробка запиту...";
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Customer-Id": select.value,
+        },
+        body: JSON.stringify({ question: q }),
+      });
+      const data = await res.json();
+
+      if (!res.ok) {
+        document.getElementById("answer").textContent = data.detail || "Помилка запиту.";
+        return;
+      }
+
+      document.getElementById("answer").textContent = data.answer;
+      const m = data.metrics;
+      document.getElementById("metrics").innerHTML = `
+        <div class="card"><div>Звернень до LLM</div><strong>${m.llm_calls}</strong></div>
+        <div class="card"><div>Час LLM</div><strong>${m.llm_time_ms} мс</strong></div>
+        <div class="card"><div>Час інструментів</div><strong>${m.tools_time_ms} мс</strong></div>
+        <div class="card"><div>Токени (in/out/Σ)</div><strong>${m.prompt_tokens} / ${m.completion_tokens} / ${m.total_tokens}</strong></div>
+      `;
+
+      const logEl = document.getElementById("log");
+      logEl.innerHTML = (data.call_log || []).map((item, idx) => `
+        <div class="log-item">
+          <div><strong>#${idx + 1} ${item.tool_name}</strong> <span class="badge">${item.status}</span> (${item.elapsed_ms} мс)</div>
+          <div><em>Що зробив код:</em> ${item.code_action}</div>
+          <div><em>Аргументи від моделі:</em></div>
+          <pre>${item.arguments_from_model}</pre>
+          <div><em>Повернуто моделі:</em></div>
+          <pre>${JSON.stringify(item.returned_to_model, null, 2)}</pre>
+        </div>
+      `).join("") || "<p>Інструменти не викликалися.</p>";
+    });
+  </script>
+</body>
+</html>
